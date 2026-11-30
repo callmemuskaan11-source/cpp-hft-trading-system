@@ -4,6 +4,7 @@
 #include <iterator>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace hft::market_data {
 namespace {
@@ -185,6 +186,55 @@ void LimitOrderBook::erase_empty_level(Side side, const PriceLevel& level) {
             asks_.erase(price);
         }
     }
+}
+
+OrderBookSnapshot LimitOrderBook::snapshot(SequenceNumber sequence) const {
+    OrderBookSnapshot result{sequence, last_priority_, {}};
+    result.orders.reserve(index_.size());
+    for (const auto& [id, location] : index_) {
+        const auto& order = *location.order;
+        result.orders.push_back({id, order.price, order.quantity, order.side, location.priority});
+    }
+    std::ranges::sort(result.orders, {}, &SnapshotOrder::priority);
+    return result;
+}
+
+bool LimitOrderBook::restore(const OrderBookSnapshot& snapshot) {
+    LimitOrderBook candidate;
+    if (!candidate.load_snapshot(snapshot)) {
+        return false;
+    }
+    swap_state(candidate);
+    return true;
+}
+
+// Only used on an empty candidate, which is discarded on failure.
+bool LimitOrderBook::load_snapshot(const OrderBookSnapshot& snapshot) {
+    if (snapshot.last_priority > snapshot.sequence) {
+        return false;
+    }
+    for (const auto& order : snapshot.orders) {
+        if (order.priority <= last_priority_ || order.priority > snapshot.last_priority) {
+            return false;
+        }
+        const MarketEvent add{.order_id = order.order_id, .price = order.price,
+                              .quantity = order.quantity, .side = order.side};
+        last_priority_ = order.priority - 1;
+        if (apply(add) != BookResult::Added) {
+            return false;
+        }
+    }
+    last_priority_ = snapshot.last_priority;
+    return true;
+}
+
+void LimitOrderBook::swap_state(LimitOrderBook& other) noexcept {
+    // Container swap preserves element addresses and iterators. Transfer all
+    // owning maps and their index together before either book is used again.
+    bids_.swap(other.bids_);
+    asks_.swap(other.asks_);
+    index_.swap(other.index_);
+    std::swap(last_priority_, other.last_priority_);
 }
 
 bool LimitOrderBook::is_consistent() const {

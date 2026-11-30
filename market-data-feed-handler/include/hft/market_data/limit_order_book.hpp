@@ -10,8 +10,11 @@
 
 #include "hft/common/market_event.hpp"
 #include "hft/common/order.hpp"
+#include "hft/market_data/order_book_snapshot.hpp"
 
 namespace hft::market_data {
+
+class FeedHandler;
 
 enum class BookResult {
     Added,
@@ -66,9 +69,19 @@ public:
     [[nodiscard]] const Order* find_order(OrderId id) const;
     [[nodiscard]] const std::list<Order>* orders_at(Side side, Price price) const;
 
+    // The caller supplies the sequence associated with this standalone book.
+    [[nodiscard]] OrderBookSnapshot snapshot(SequenceNumber sequence) const;
+    // Invalid input returns false. Allocation failure propagates. Both leave
+    // the book unchanged. Successful replacement invalidates borrowed views.
+    [[nodiscard]] bool restore(const OrderBookSnapshot& snapshot);
+
     [[nodiscard]] bool is_consistent() const;
 
 private:
+    friend class FeedHandler;
+    [[nodiscard]] bool load_snapshot(const OrderBookSnapshot& snapshot);
+    void swap_state(LimitOrderBook& other) noexcept;
+
     struct PriceLevel {
         explicit PriceLevel(Price level_price) : price(level_price) {}
 

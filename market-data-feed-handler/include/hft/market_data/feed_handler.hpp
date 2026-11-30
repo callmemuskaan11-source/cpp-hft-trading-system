@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string_view>
 
@@ -12,7 +14,13 @@ namespace hft::market_data {
 enum class FeedHealth { Valid, Stale };
 
 enum class FeedStatus {
-    Applied, Gap, Duplicate, OutOfOrder, MalformedMessage, BookRejected, AllocationFailure, Stale
+    Applied, Gap, Duplicate, OutOfOrder, MalformedMessage, BookRejected, AllocationFailure, Stale,
+    BufferDuplicate, BufferConflict, BufferOverflow
+};
+
+enum class RecoveryStatus {
+    Recovered, AlreadyValid, SnapshotTooOld, SnapshotDoesNotCoverLoss,
+    InvalidSnapshot, MissingSequence, BookRejected, AllocationFailure
 };
 
 struct FeedResult {
@@ -32,9 +40,19 @@ struct FeedCounters {
 
 class FeedHandler {
 public:
+    static constexpr std::size_t kDefaultRecoveryCapacity = 4096;
+
+    FeedHandler() = default;
+    explicit FeedHandler(std::size_t recovery_capacity) : recovery_capacity_(recovery_capacity) {}
+
     // Decode one LF-terminated CSV message. Malformed messages are counted
-    // even while Stale. Well-formed messages while Stale bypass classification.
+    // even while Stale. Stale messages never reach the live book.
     [[nodiscard]] FeedResult process(std::string_view message);
+
+    // Only a Valid feed can publish a snapshot. Recovery requires a trusted
+    // snapshot from the same stream. Its provenance is the caller's responsibility.
+    [[nodiscard]] std::optional<OrderBookSnapshot> snapshot() const;
+    [[nodiscard]] RecoveryStatus recover(const OrderBookSnapshot& snapshot);
 
     [[nodiscard]] FeedHealth health() const noexcept { return health_; }
     [[nodiscard]] FeedCounters counters() const noexcept { return counters_; }
@@ -42,6 +60,11 @@ public:
     [[nodiscard]] const LimitOrderBook& book() const noexcept { return book_; }
 
 private:
+    [[nodiscard]] FeedStatus buffer_event(const MarketEvent& event);
+
+    std::map<SequenceNumber, MarketEvent> recovery_buffer_;
+    std::size_t recovery_capacity_{kDefaultRecoveryCapacity};
+    SequenceNumber required_snapshot_sequence_{};
     LimitOrderBook book_;
     SequenceValidator sequence_;
     FeedCounters counters_;

@@ -1,14 +1,13 @@
 # C++ HFT Trading System — Progress
 
-Last updated November 21, 2026.
+Last updated November 30, 2026.
 
-- Current stage — Stage 5, Feed Handler and Sequence Validation
-- Last verified stage — Stage 5 — Feed Handler & Sequence Validation
-- Verification date — 2026-11-21
-- Current workflow — Stage 5 — Step F (RECORD)
-- Next stage — Stage 6 — Snapshot & Recovery
-- Next task — Stage 6 — Step A (EXPLAIN)
-- Stage 6, Project 2 (Stages 7–12), and Milestones A and B are pending.
+- Current stage — Stage 6, Snapshot and Recovery
+- Last verified stage — Stage 6 — Snapshot and Recovery
+- Verification date — 2026-11-30
+- Project 1 — Market Data Feed Handler & Limit Order Book — Functionally complete
+- Next task — Stage 7 — Step A (EXPLAIN), Strategy engine, following the root README.
+- Project 2 (Stages 7–12) and Milestones A and B are pending.
 
 ## Stage 1 — Market message model
 
@@ -56,3 +55,24 @@ A deliberately incorrect duplicate-count check failed in Release with CTest exit
 - The 26 generated outputs already tracked under `build-debug/` and `build-release/` remain in Git. The Stage 5 verification builds added no tracked outputs.
 
 Stage 5 received final review approval and was recorded as verified on 2026-11-21.
+
+## Stage 6 — Snapshot and recovery
+
+Snapshots are in-memory, and the caller supplies their provenance. The snapshot owns every resting order in priority order and carries the last applied sequence and the book's priority counter. Restoration rebuilds the price levels, aggregates, and order lookup index. The feed exports snapshots only while Valid. A gap freezes the live book and starts buffering. Recovery applies the trusted snapshot and contiguous buffered events to a temporary book before publishing the new book and advancing the sequence. Buffer, retry, overflow, conflict, and sequence exhaustion policies are documented in the market data module README.
+
+### Automated checks on November 30, 2026
+
+Fresh Debug and Release builds with GNU C++ 13.3.0 each passed 6/6 CTest targets with zero compiler warnings. The recovery target covers full snapshot restoration, validation and rollback, retained and reordered events, duplicate and conflicting messages, incomplete coverage, replay rejection, retries, overflow, allocation failures, and the maximum sequence boundary.
+
+| Seed | Events | Dropped sequences | Snapshot sequence | Buffered events replayed | Compared at | Result |
+| --- | ---: | --- | ---: | ---: | --- | --- |
+| 7 | 100,000 | 20,001–20,003 | 20,005 | 38 | 20,043 and 100,000 | Full books equal |
+| 42 | 100,000 | 73,000–73,006 | 73,008 | 38 | 73,046 and 100,000 | Full books equal |
+
+Each comparison checked all orders and lookup entries, all levels and aggregates, FIFO order, the best prices, spread, last applied sequence, and book invariants. Both 100,000-event comparisons passed in Debug, Release, and the ASan/UBSan build.
+
+The allocation-failure recovery tests passed, including failures during insertion of the gap-triggering event and application of an expected live event. Both cases rejected an insufficient snapshot, recovered from a snapshot covering the lost event, and matched the independent reference after buffered replay and subsequent live processing.
+
+Changing the expected recovered sequence from 5 to 4 made the Release recovery test fail with CTest exit 8. The source was restored byte-for-byte and the rebuilt test passed with exit 0. During the final audit, inverting the nested allocation-failure scope check also failed with exit 8. After byte-for-byte restoration, the rebuilt Release suite passed 6/6. AddressSanitizer and UndefinedBehaviorSanitizer passed all 6 tests without diagnostics with leak detection disabled. LeakSanitizer reported its `ptrace` limitation when enabled, so leak verification remains pending.
+
+Stage 6 received final review approval and was recorded as verified on 2026-11-30. All mandatory README Stage 6 completion criteria are satisfied. Project 1 is functionally complete. The 26 historical generated outputs under `build-debug/` and `build-release/` remain tracked. The Stage 6 verification builds added no tracked outputs.

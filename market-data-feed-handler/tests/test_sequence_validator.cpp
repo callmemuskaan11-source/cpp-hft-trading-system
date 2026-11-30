@@ -1,57 +1,14 @@
 #include "hft/market_data/feed_handler.hpp"
 
 #include <cstddef>
-#include <cstdlib>
 #include <iterator>
 #include <limits>
-#include <new>
 #include <optional>
 #include <string_view>
 #include <vector>
 
+#include "allocation_failure.hpp"
 #include "test_helpers.hpp"
-
-namespace {
-
-thread_local std::optional<std::size_t> allocations_before_failure;
-
-class FailAllocation {
-public:
-    explicit FailAllocation(std::size_t successful_allocations) noexcept {
-        allocations_before_failure = successful_allocations;
-    }
-
-    ~FailAllocation() { allocations_before_failure.reset(); }
-
-    FailAllocation(const FailAllocation&) = delete;
-    FailAllocation& operator=(const FailAllocation&) = delete;
-};
-
-} // namespace
-
-// Test-executable replacement for the ordinary scalar allocations used by
-// the book's map, list, and index. Fail once, only inside an armed scope.
-void* operator new(std::size_t size) {
-    if (allocations_before_failure) {
-        if (*allocations_before_failure == 0) {
-            allocations_before_failure.reset();
-            throw std::bad_alloc{};
-        }
-        --*allocations_before_failure;
-    }
-    if (auto* memory = std::malloc(size == 0 ? 1 : size)) {
-        return memory;
-    }
-    throw std::bad_alloc{};
-}
-
-void operator delete(void* memory) noexcept {
-    std::free(memory);
-}
-
-void operator delete(void* memory, std::size_t) noexcept {
-    ::operator delete(memory);
-}
 
 namespace {
 
