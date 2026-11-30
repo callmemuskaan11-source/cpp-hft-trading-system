@@ -59,6 +59,9 @@ public:
     // tick difference cannot fit in Price.
     [[nodiscard]] std::optional<Price> spread() const;
 
+    [[nodiscard]] std::optional<BookLevel> best_bid_level() const noexcept;
+    [[nodiscard]] std::optional<BookLevel> best_ask_level() const noexcept;
+
     [[nodiscard]] std::vector<BookLevel> top_bids(std::size_t count) const;
     [[nodiscard]] std::vector<BookLevel> top_asks(std::size_t count) const;
 

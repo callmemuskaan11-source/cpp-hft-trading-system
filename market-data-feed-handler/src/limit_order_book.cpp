@@ -304,6 +304,22 @@ std::optional<Price> LimitOrderBook::spread() const {
     return *ask - *bid;
 }
 
+std::optional<BookLevel> LimitOrderBook::best_bid_level() const noexcept {
+    if (bids_.empty()) {
+        return std::nullopt;
+    }
+    const auto& level = bids_.begin()->second;
+    return BookLevel{level.price, level.aggregate_quantity};
+}
+
+std::optional<BookLevel> LimitOrderBook::best_ask_level() const noexcept {
+    if (asks_.empty()) {
+        return std::nullopt;
+    }
+    const auto& level = asks_.begin()->second;
+    return BookLevel{level.price, level.aggregate_quantity};
+}
+
 std::vector<BookLevel> LimitOrderBook::top_bids(std::size_t count) const {
     return top_levels(bids_, count);
 }

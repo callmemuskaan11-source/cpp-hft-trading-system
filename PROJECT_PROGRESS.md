@@ -2,12 +2,12 @@
 
 Last updated November 30, 2026.
 
-- Current stage — Stage 6, Snapshot and Recovery
-- Last verified stage — Stage 6 — Snapshot and Recovery
+- Current stage — Stage 7, Strategy Engine
+- Last verified stage — Stage 7 — Strategy Engine
 - Verification date — 2026-11-30
 - Project 1 — Market Data Feed Handler & Limit Order Book — Functionally complete
-- Next task — Stage 7 — Step A (EXPLAIN), Strategy engine, following the root README.
-- Project 2 (Stages 7–12) and Milestones A and B are pending.
+- Next task — Stage 8 — Risk Manager, Step A (EXPLAIN), following the root README.
+- Stages 8–12 and Milestones A and B are pending.
 
 ## Stage 1 — Market message model
 
@@ -76,3 +76,19 @@ The allocation-failure recovery tests passed, including failures during insertio
 Changing the expected recovered sequence from 5 to 4 made the Release recovery test fail with CTest exit 8. The source was restored byte-for-byte and the rebuilt test passed with exit 0. During the final audit, inverting the nested allocation-failure scope check also failed with exit 8. After byte-for-byte restoration, the rebuilt Release suite passed 6/6. AddressSanitizer and UndefinedBehaviorSanitizer passed all 6 tests without diagnostics with leak detection disabled. LeakSanitizer reported its `ptrace` limitation when enabled, so leak verification remains pending.
 
 Stage 6 received final review approval and was recorded as verified on 2026-11-30. All mandatory README Stage 6 completion criteria are satisfied. Project 1 is functionally complete. The 26 historical generated outputs under `build-debug/` and `build-release/` remain tracked. The Stage 6 verification builds added no tracked outputs.
+
+## Stage 7 — Strategy engine
+
+The strategy evaluates an explicit book update and returns BUY, SELL, or NO_ACTION. It reads the aggregate at each best price through two allocation-free book queries. The default maximum spread is 5 ticks, and the default imbalance threshold is 0.30. The constructor rejects non-positive spread limits and non-finite thresholds or thresholds outside (0, 1]. Spread limits and imbalance thresholds are inclusive. Spread is checked in integer ticks before subtraction can overflow, and quantities are widened before imbalance arithmetic.
+
+### Automated checks on November 30, 2026
+
+Fresh Debug and Release builds with GNU C++ 13.3.0 passed all 7 CTest targets with zero compiler warnings. The ASan/UBSan build also passed 7/7 with zero compiler warnings and no sanitizer diagnostics using leak detection disabled. The documented LeakSanitizer environment limitation still applies.
+
+The strategy tests use hand-built books for buy, sell, and no-action cases. They cover empty and one-sided books, locked and crossed prices, spread and imbalance boundaries, extreme tick and quantity values, custom and invalid configurations, aggregation, repeatability, read-only evaluation, and an ADD, MODIFY, TRADE, and CANCEL sequence. Boundary inputs also cover zero quantities. The six existing Stage 1–6 targets passed in all three builds.
+
+Changing the expected BUY signal for bid quantity 80, ask quantity 20, and a two-tick spread to SELL made the Release strategy test fail as intended with CTest exit 8. A byte comparison and matching SHA-256 confirmed byte-for-byte restoration. The rebuilt Release suite passed 7/7 with exit 0.
+
+The imbalance calculation uses `double` and is subject to floating-point rounding near the configured thresholds.
+
+Stage 7 received final manual review approval on 2026-11-30 and is verified and complete. The final source review found no blocking defects.
