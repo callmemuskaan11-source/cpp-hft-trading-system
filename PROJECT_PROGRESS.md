@@ -1,13 +1,13 @@
 # C++ HFT Trading System — Progress
 
-Last updated November 30, 2026.
+Last updated December 2, 2026.
 
-- Current stage — Stage 7, Strategy Engine
-- Last verified stage — Stage 7 — Strategy Engine
-- Verification date — 2026-11-30
+- Current stage — Stage 8 — Risk Manager
+- Last verified stage — Stage 8 — Risk Manager
+- Verification date — 2026-12-02
 - Project 1 — Market Data Feed Handler & Limit Order Book — Functionally complete
-- Next task — Stage 8 — Risk Manager, Step A (EXPLAIN), following the root README.
-- Stages 8–12 and Milestones A and B are pending.
+- Next task — Stage 9 — Order Management System, Step A (EXPLAIN), following the authoritative root README.
+- Stages 9–12 and Milestones A and B are pending.
 
 ## Stage 1 — Market message model
 
@@ -92,3 +92,19 @@ Changing the expected BUY signal for bid quantity 80, ask quantity 20, and a two
 The imbalance calculation uses `double` and is subject to floating-point rounding near the configured thresholds.
 
 Stage 7 received final manual review approval on 2026-11-30 and is verified and complete. The final source review found no blocking defects.
+
+## Stage 8 — Risk Manager
+
+The single-threaded, single-instrument pre-trade gate evaluates side, quantity, and integer tick price against the caller's signed position and current feed health. Its defaults are 100 units per order, 1,000 units of absolute projected position, and 10,000,000 tick-value units of projected exposure. The kill switch starts inactive. Evaluation returns one rejection reason and leaves the caller's position and book untouched.
+
+The gate checks the kill switch first, then feed health, side, quantity, price, the quantity cap, projected-position arithmetic, the position limit, and the notional limit. It range-checks signed addition or subtraction before performing it. It checks the projected signed interval before taking the magnitude and uses division to enforce the exposure limit without multiplying. Outstanding orders, exposure reservations, and execution-driven position updates are deferred to later stages.
+
+### Automated checks on December 2, 2026
+
+Fresh Debug, Release, and ASan/UBSan builds in separate directories under `/tmp/hft-stage8-JC73A2` with GNU C++ 13.3.0 each passed 8/8 CTest targets with exit 0 and zero compiler warnings. The sanitizer run reported no diagnostics with leak detection disabled and UBSan configured to halt on errors. The prior LeakSanitizer `ptrace` limitation still applies, and leak verification remains pending.
+
+All five mandatory checks are implemented and tested for approval and rejection. The risk target also covered invalid configuration and input, inclusive boundaries, precedence, repeatability, and extreme integer values. All seven Stage 1–7 regression targets passed in all three builds. The feed component test passed a real Valid feed's health to the gate and observed approval, injected a sequence gap and observed Stale rejection, then recovered from a trusted snapshot with buffered replay and observed approval again. The recovered book matched an independent full-feed reference.
+
+Inverting the Stale-book approval check made the Release risk test fail at that check. The test executable exited 1 and CTest exited 8. Byte-for-byte restoration was verified with `cmp` (exit 0) and matching SHA-256 `e354ed314a4b07789ffb242a2a6f7fadc41dbbc5f8d5ff9f4fd10be3d323db92`. The rebuilt Release suite passed 8/8 with exit 0 and zero compiler warnings.
+
+The final Codex source audit reported zero critical, major, or minor findings. The final manual source review found no blocking defects and approved Stage 8 on 2026-12-02. Stage 8 is verified and complete.
