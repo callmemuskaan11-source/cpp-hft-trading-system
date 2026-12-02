@@ -47,3 +47,66 @@ taking a magnitude, so the minimum signed position is handled safely. With a
 positive tick price, comparing the magnitude to the exposure limit divided by the
 price avoids forming the product. Any mathematical exposure beyond the integer
 range exceeds the configured limit and reports `NotionalExposureExceeded`.
+
+## Stage 9 order management and simulated execution
+
+Use `OrderManager::submit` for a proposal already approved by risk. The OMS
+assigns IDs starting at 1 and retains terminal orders. IDs are unique within
+one OMS instance and independent of market-data IDs. The constructor accepts
+an optional ID ceiling for exhaustion tests. `find` returns a read-only
+snapshot by value, and `accounting` exposes the current position and P&L.
+
+| Order state | Accepted report and resulting state |
+| --- | --- |
+| New | Acknowledge → Acknowledged, Reject → Rejected |
+| Acknowledged | Fill → PartiallyFilled or Filled, Cancel → Cancelled |
+| PartiallyFilled | Fill → PartiallyFilled or Filled, Cancel → Cancelled |
+| Filled, Rejected, Cancelled | No further transition |
+
+`OrderManager::apply` accepts an `OrderReport` containing the order ID,
+execution ID, report type, last quantity and price for fills, and a reason for
+rejections. The OMS derives partial or full fill from the remaining quantity.
+Each order accepts strictly increasing positive execution IDs. A report at
+or below the last accepted ID is rejected as duplicate or out of order.
+Failed reports preserve the last accepted ID, order, and accounting state.
+The earlier common execution report remains available to its existing callers.
+
+`ExecutionGateway` delivers its reports synchronously through the associated
+OMS and returns the report and result. Call `respond` with an explicit
+acknowledge or simulated reject decision, `try_execute` for an execution
+attempt, and `cancel` for an acknowledged or partially filled order. Use one
+gateway per OMS and market-data stream. A BUY executes at the positive best
+ask at or below its limit, and a SELL at the positive best bid at or above its
+limit. Missing opposite liquidity leaves the order open. A visible invalid
+level or a locked or crossed book prevents execution.
+
+The first eligible attempt for an observation captures bid and ask prices and
+displayed quantities. Successful fills debit only the gateway budget on the
+opposite side, up to the smaller of displayed budget and remaining order
+quantity. An equal observation ID reuses the captured book levels and remaining
+budget, even if the caller supplies a different book. A higher ID replaces both
+budgets and a lower ID is rejected. OMS rejection preserves available liquidity.
+The caller supplies the observation ID. The simulator leaves the market book
+untouched and models only deterministic top-of-book liquidity.
+
+### Accounting and numeric limits
+
+Order and execution prices and marks are integer ticks. Order average
+execution price and open-position average entry use signed 64-bit fixed
+point at one million units per tick. P&L uses the same scale in tick-value
+units. Order average is calculated from the cumulative integer tick value
+and rounded down to six decimal places. Open-position average is rounded
+down at each same-direction increase. A partial close preserves that
+average. A full close resets it, and a reversal prices the residual at the
+reversal fill. Rounding error can accumulate across increases and is
+multiplied by closed or marked quantity. For example, 1 unit at 100 and
+2 at 101 give a stored average of 100.666666 and P&L of 4.000002 at 102
+versus the exact mathematical value of 4.
+
+`PositionTracker::mark` requires an explicit positive mark. A flat position
+yields zero unrealized P&L with a valid mark. The mark does not change
+realized P&L. Prices or intermediate arithmetic that exceed the chosen
+representation return overflow. The OMS publishes a fill, its accounting
+effects, and its accepted execution ID together after validation. Brokerage,
+fees, taxes, and financing are excluded. The model covers one instrument
+and uses a single thread.

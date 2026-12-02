@@ -2,12 +2,12 @@
 
 Last updated December 2, 2026.
 
-- Current stage — Stage 8 — Risk Manager
-- Last verified stage — Stage 8 — Risk Manager
+- Current stage — Stage 9 — OMS and Execution Simulator
+- Last verified stage — Stage 9 — OMS and Execution Simulator
 - Verification date — 2026-12-02
 - Project 1 — Market Data Feed Handler & Limit Order Book — Functionally complete
-- Next task — Stage 9 — Order Management System, Step A (EXPLAIN), following the authoritative root README.
-- Stages 9–12 and Milestones A and B are pending.
+- Next task — Stage 10 — Single-threaded Pipeline Integration, Step A (EXPLAIN), following the authoritative root README.
+- Stages 10–12 and Milestones A and B are pending.
 
 ## Stage 1 — Market message model
 
@@ -108,3 +108,57 @@ All five mandatory checks are implemented and tested for approval and rejection.
 Inverting the Stale-book approval check made the Release risk test fail at that check. The test executable exited 1 and CTest exited 8. Byte-for-byte restoration was verified with `cmp` (exit 0) and matching SHA-256 `e354ed314a4b07789ffb242a2a6f7fadc41dbbc5f8d5ff9f4fd10be3d323db92`. The rebuilt Release suite passed 8/8 with exit 0 and zero compiler warnings.
 
 The final Codex source audit reported zero critical, major, or minor findings. The final manual source review found no blocking defects and approved Stage 8 on 2026-12-02. Stage 8 is verified and complete.
+
+## Stage 9 — OMS and Execution Simulator
+
+The OMS owns limit orders, assigns increasing instance-scoped IDs, and
+validates execution reports against order state, quantity, price, and the
+last accepted execution ID for that order. An accepted fill publishes order
+quantities, execution average, position, and realized P&L together. The
+deterministic gateway uses one budget per side and market-data observation.
+Successful fills debit the simulated budget while the market book stays
+untouched. Execution uses a simplified deterministic top-of-book model. The
+single-threaded, single-instrument simulator excludes real exchange connectivity
+and market impact simulation. Outstanding-order risk reservations remain deferred.
+
+Order and position averages use six-decimal fixed-point accounting in tick
+units. P&L uses the same precision in tick-value units. Rounding differences
+can accumulate. Example F produces 4.000002 under
+the documented rounding policy, against the exact mathematical result of 4.
+Other hand-calculated examples match exactly. The pipeline README documents
+the precision, overflow failure policy, and caller-supplied observation IDs.
+
+### Automated checks on December 2, 2026
+
+Fresh Debug, Release, and ASan/UBSan builds under `/tmp/hft-stage9-LplzR5`
+passed 11/11 CTest targets each with exit 0 and zero compiler warnings.
+All eight Stage 1–8 regression targets passed in all three configurations.
+ASan/UBSan reported no diagnostics with leak detection disabled and UBSan
+configured to halt on errors. Leak verification remains pending under the
+documented LeakSanitizer `ptrace` limitation.
+
+All eight legal lifecycle cases passed and all 22 illegal cases were rejected
+correctly across the six states. Duplicate execution reports cannot double-count
+fills. Tests also covered limits, ID exhaustion, allocation rollback, and atomic
+accounting failure. The tests verified position tracking, weighted-average
+execution prices, and realized and unrealized P&L against the documented long,
+short, reversal, and fractional examples and the individual order average.
+The gateway test verified deterministic top-of-book execution and observation-specific
+liquidity budgets. It exercised risk approval, acknowledgement, partial fill, and
+completion with recorded position and P&L. A Stale-book risk rejection left the
+OMS without a new order. All mandatory Stage 9 completion criteria in the root
+README are satisfied.
+
+Both deliberate Release failures hit their intended checks. Changing the
+illegal-transition expectation and changing the reversal P&L from +200 to
++201 each produced executable exit 1 and CTest exit 8. Both restored sources
+matched byte-for-byte with `cmp` exit 0 and matching SHA-256 values.
+
+- OMS test — `262cd77e05b429ae31e17e97413f11a29b45febcf9ce5c6cee23bd7b8d86f644`
+- Position test — `c087e60d58f42b920e111d4b0a0b246fb4419032ab29ee11a0b40feb65772d4a`
+
+The restored full Release suite passed 11/11 with exit 0. The 26 historical
+build artifacts under `build-debug/` and `build-release/` remain tracked.
+
+The final production source review found no blocking defects. Stage 9 received
+final manual approval on 2026-12-02 and is verified and complete.
