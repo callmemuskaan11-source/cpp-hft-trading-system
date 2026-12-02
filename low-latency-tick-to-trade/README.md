@@ -110,3 +110,68 @@ representation return overflow. The OMS publishes a fill, its accounting
 effects, and its accepted execution ID together after validation. Brokerage,
 fees, taxes, and financing are excluded. The model covers one instrument
 and uses a single thread.
+
+## Stage 10 single-threaded pipeline
+
+`TradingPipeline` lives in `hft/pipeline/event_loop.hpp`. It owns the feed,
+strategy, risk manager, OMS, and gateway. Call `process` with one raw CSV
+message. The feed decodes, checks sequence, and updates the book before the
+strategy evaluates a successfully applied live event. Each BUY or SELL
+generates at most one limit proposal, for 10 units by default. BUY uses the
+best ask and SELL uses the best bid. Strategy and risk defaults carry over
+from Stages 7 and 8.
+
+The risk gate uses the OMS position after prior fills. The gateway delivers
+reports to the OMS synchronously and the pipeline records the applied reports.
+Each accepted order gets one immediate execution attempt, followed by
+cancellation if any quantity remains. An internal error is recorded in the
+event and statistics. If response or cancellation fails and leaves an
+unresolved order, subsequent events still update the feed but suppress
+strategy evaluation and new submissions. The simulator models one instrument
+without outstanding-order risk reservations.
+
+Use `recover(snapshot)` with a trusted snapshot from the same feed stream.
+Recovery delegates to the feed and never runs the strategy on buffered events.
+After recovery, trading resumes on the next successfully applied live event.
+Order IDs, positions, and realized P&L survive recovery. The pipeline suppresses
+strategy evaluation on a Stale feed. The explicit `check_risk` diagnostic can
+exercise the real Stale risk check and counts the result without submitting an
+order. The kill switch applies to both live and diagnostic risk checks.
+
+`stats()` reports feed, strategy, risk, order, and recovery counters.
+`pnl()` reports the OMS position, average entry, realized P&L, and optional
+mark, unrealized, and total P&L. The mark is the integer midpoint, rounded
+down, of a positive, uncrossed best bid and ask on a Valid feed. Missing,
+locked, crossed, non-positive, or Stale quotes leave the mark unavailable.
+When marking overflows the accounting representation, unrealized and total
+P&L are unavailable. The six-decimal accounting precision still applies.
+
+```bash
+cmake -S . -B /tmp/hft-stage10-release -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/hft-stage10-release --parallel
+/tmp/hft-stage10-release/low-latency-tick-to-trade/trading_sim --seed 7 --events 100000 --order-quantity 10
+/tmp/hft-stage10-release/low-latency-tick-to-trade/trading_sim --replay /path/to/events.csv
+/tmp/hft-stage10-release/low-latency-tick-to-trade/trading_sim --seed 42 --events 100000 --trace /tmp/hft-stage10-seed42.trace
+/tmp/hft-stage10-release/low-latency-tick-to-trade/trading_sim --seed 7 --events 100000 --order-quantity 10 --measure
+```
+
+Replay consumes the whole input file and delivers its raw records, including
+malformed records, to the feed. Seed and event count configure synthetic input.
+Recovery needs a trusted snapshot supplied through the component interface.
+The CLI prints a final summary and writes per-event output only with `--trace`.
+The trace omits time, includes order and report details using enum values
+from the public headers, and records fixed-point accounting as scaled integers.
+Each report tuple contains order ID, execution ID, report type, last price,
+last quantity, rejection reason, resulting state, cumulative filled quantity,
+remaining quantity, and average execution price, in that order. See
+[Stage 10 baseline](../docs/stage10-baseline.md) for measurement details.
+
+Pipeline statistics, including the underlying feed counters and aggregate
+executed quantity, saturate at `UINT64_MAX`. A counter at that value represents
+at least that many occurrences or units. Saturation affects reporting only.
+Order IDs, execution IDs, quantities, sequence handling, and position
+accounting retain their own validation and overflow behavior.
+
+Measurement mode treats any run with zero successful submissions as invalid.
+It reports zero samples, unavailable latency, and a reason, and exits with
+status 1 if any measured run is invalid.

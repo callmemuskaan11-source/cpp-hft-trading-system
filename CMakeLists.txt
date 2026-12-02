@@ -20,3 +20,5 @@ enable_testing()
 add_subdirectory(common)
 add_subdirectory(market-data-feed-handler)
 add_subdirectory(low-latency-tick-to-trade)
+
+add_subdirectory(integration-tests)

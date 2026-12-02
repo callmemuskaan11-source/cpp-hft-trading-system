@@ -1,5 +1,7 @@
 #include "hft/market_data/feed_handler.hpp"
 
+#include "hft/common/stat_counter.hpp"
+
 #include <algorithm>
 #include <new>
 #include <tuple>
@@ -24,7 +26,7 @@ auto message_fields(const MarketEvent& event) noexcept {
 FeedResult FeedHandler::process(std::string_view message) {
     const auto event = decode_market_message(message);
     if (!event) {
-        ++counters_.malformed_messages;
+        add_to_counter(counters_.malformed_messages);
         return {FeedStatus::MalformedMessage};
     }
     if (health_ == FeedHealth::Stale) {
@@ -33,16 +35,16 @@ FeedResult FeedHandler::process(std::string_view message) {
 
     switch (sequence_.classify(event->sequence_number)) {
         case SequenceStatus::Invalid:
-            ++counters_.malformed_messages;
+            add_to_counter(counters_.malformed_messages);
             return {FeedStatus::MalformedMessage};
         case SequenceStatus::Duplicate:
-            ++counters_.duplicates;
+            add_to_counter(counters_.duplicates);
             return {FeedStatus::Duplicate};
         case SequenceStatus::OutOfOrder:
-            ++counters_.out_of_order;
+            add_to_counter(counters_.out_of_order);
             return {FeedStatus::OutOfOrder};
         case SequenceStatus::Gap: {
-            ++counters_.gaps;
+            add_to_counter(counters_.gaps);
             health_ = FeedHealth::Stale;
             required_snapshot_sequence_ = event->sequence_number - 1;
             const auto buffered = buffer_event(*event);
@@ -66,7 +68,7 @@ FeedResult FeedHandler::process(std::string_view message) {
         return {FeedStatus::Applied, result};
     }
 
-    ++counters_.book_rejections;
+    add_to_counter(counters_.book_rejections);
     health_ = FeedHealth::Stale;
     required_snapshot_sequence_ = event->sequence_number;
     return {FeedStatus::BookRejected, result};

@@ -6,6 +6,12 @@
 
 namespace hft::market_data {
 
+void write_market_message(std::ostream& output, const MarketEvent& event) {
+    output << event.sequence_number << ',' << event.timestamp << ',' << event.order_id << ','
+           << event.price << ',' << event.quantity << ',' << to_string(event.event_type) << ','
+           << to_string(event.side) << '\n';
+}
+
 void write_events(const std::filesystem::path& path, std::span<const MarketEvent> events) {
     std::ofstream output(path, std::ios::binary | std::ios::trunc);
     if (!output) {
@@ -14,9 +20,7 @@ void write_events(const std::filesystem::path& path, std::span<const MarketEvent
 
     output.imbue(std::locale::classic());
     for (const auto& event : events) {
-        output << event.sequence_number << ',' << event.timestamp << ',' << event.order_id << ','
-               << event.price << ',' << event.quantity << ',' << to_string(event.event_type) << ','
-               << to_string(event.side) << '\n';
+        write_market_message(output, event);
         if (!output) {
             throw std::runtime_error("Cannot write market event file: " + path.string());
         }

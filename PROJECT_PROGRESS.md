@@ -2,12 +2,13 @@
 
 Last updated December 2, 2026.
 
-- Current stage — Stage 9 — OMS and Execution Simulator
-- Last verified stage — Stage 9 — OMS and Execution Simulator
+- Current stage — Stage 10 — Single-threaded Pipeline Integration
+- Last verified stage — Stage 10 — Single-threaded Pipeline Integration
 - Verification date — 2026-12-02
 - Project 1 — Market Data Feed Handler & Limit Order Book — Functionally complete
-- Next task — Stage 10 — Single-threaded Pipeline Integration, Step A (EXPLAIN), following the authoritative root README.
-- Stages 10–12 and Milestones A and B are pending.
+- Next task — Stage 11A - Multithreading fundamentals, Step A (EXPLAIN), following the authoritative root README. Cover standalone exercises with `std::jthread`, mutexes, condition variables, and a producer-consumer queue. Explain data races, thread ownership, and synchronization, including how to demonstrate and fix a data race with ThreadSanitizer.
+- Milestone A — Complete.
+- Stage 11, Stage 12, and Milestone B are pending.
 
 ## Stage 1 — Market message model
 
@@ -162,3 +163,107 @@ build artifacts under `build-debug/` and `build-release/` remain tracked.
 
 The final production source review found no blocking defects. Stage 9 received
 final manual approval on 2026-12-02 and is verified and complete.
+
+## Stage 10 — Single-threaded Pipeline Integration
+
+Baseline commit `784978e` was verified on local and remote `main` before
+implementation. `TradingPipeline` processes raw synthetic or replay input
+through the feed, strategy, risk, OMS, and gateway. Execution reports feed
+back once into the OMS, and the next proposal uses the resulting actual
+position. A proposal defaults to 10 units at the opposite best quote,
+with one immediate execution attempt and cancellation of the remainder.
+The integer midpoint of available Valid quotes supplies the mark.
+Unrealized and total P&L are unavailable without a usable mark. The
+six-decimal accounting limitations carry forward.
+
+Recovery reuses the feed's snapshot and buffered replay. Stale input and
+recovery replay suppress strategy evaluation. A separate risk diagnostic
+checks a proposal against the real Stale state with no submission. Tests
+verified failed recovery preserves the book, IDs, position, and realized P&L,
+and valid recovery resumes trading on the next live event.
+
+### Automated checks on December 2, 2026
+
+Fresh Debug, Release, and ASan/UBSan builds under `/tmp/hft-stage10-MoQztR`
+passed 13/13 each with exit 0 and zero compiler warnings. All 11 Stage 1–9
+targets passed in each configuration. ASan/UBSan reported no diagnostics
+with leak detection disabled. Leak verification remains pending under
+the documented LeakSanitizer `ptrace` limitation.
+
+The new integration targets checked BUY, SELL, NO_ACTION, all five risk
+checks, position feedback, partial fills with remainder cancellation,
+message anomalies, kill switch, Stale risk rejection, snapshot recovery,
+book isolation, arithmetic failure, ID exhaustion, and allocation rollback.
+The hand-calculated trade sequence ended at position +3 with −1 realized,
+−3 unrealized, and −4 total tick-value units. Both 100,000-event workloads
+(seeds 7 and 42) produced byte-identical correctness traces across two runs
+per seed, with 391 and 312 submissions respectively. The CLI also replayed
+a raw file with an unterminated record and counted the malformed input.
+
+The Release position and Stale-risk sabotage tests failed at the intended
+checks with executable exit 1 and CTest exit 8 each. Both restored sources
+passed `cmp` with exit 0 and matching SHA-256 values.
+
+- End-to-end test — `f14452dc88f1785a88fbfc156e8d4540d010257ca25706717160f52280ef9744`
+- Failure-scenarios test — `48c67e0192e534bf7e2272d2145f13507d61a76a92ff119fcbe6f6bdd36c41ff`
+
+The rebuilt full Release suite passed 13/13 with exit 0. No new build
+artifacts were tracked.
+
+### Milestone A measurement
+
+Three optimized Release runs with seed 7 used 100,000 messages and yielded
+391 latency samples and 391 fills each. Median tick-to-OMS-submission
+latency was 380 ns in each run. Overall throughput ranged from 3.10 to 3.62
+million events per second, including execution feedback. Machine details,
+the per-run measurements, limitations, and reproduction commands are in
+[the Stage 10 baseline](docs/stage10-baseline.md).
+
+### Final Stage 10 audit on December 2, 2026
+
+Measurement mode now reports zero-sample runs as invalid and returns exit 1.
+The CLI regression test reproduced the old success exit before passing
+against the fix. Pipeline and feed statistics saturate at `UINT64_MAX`,
+including executed quantity and the combined fill count. Tests cover exact
+bounds, repeated increments at the maximum, and quantity additions that
+would overflow.
+
+Fresh Debug, Release, and ASan/UBSan builds under
+`/tmp/hft-stage10-audit-40vzX9` passed 14/14 targets each with zero compiler
+warnings. All 11 Stage 1–9 regression targets passed in each build.
+ASan/UBSan reported no diagnostics with leak detection disabled.
+Both deliberate Release sabotage tests again failed at the intended checks
+with executable exit 1 and CTest exit 8. The restored sources passed `cmp`
+with exit 0 and matching SHA-256 values. The full restored Release suite
+passed 14/14 with exit 0.
+
+- End-to-end test — `c08db1127f730e4dcf52a6290b4e10d8ececf0e5fa19b7e36ff268fd8a20604c`
+- Failure-scenarios test — `48c67e0192e534bf7e2272d2145f13507d61a76a92ff119fcbe6f6bdd36c41ff`
+
+The two 100,000-event replay traces for each of seeds 7 and 42 matched
+each other and the historical reference byte-for-byte. The audit confirmed that failed execution leaves an order either
+cancelled or tracked as unresolved with further submission blocked, and
+that feed recovery cannot generate orders from buffered messages.
+
+### Final Milestone A baseline
+
+Each run processed 100,000 events with 391 successful order submissions,
+391 fills, and 391 latency samples.
+
+| Run | Events/s | Median tick-to-OMS-submission latency |
+| ---: | ---: | ---: |
+| 1 | 1,681,553 | 666 ns |
+| 2 | 3,131,363 | 381 ns |
+| 3 | 3,326,376 | 381 ns |
+
+[The baseline record](docs/stage10-baseline.md) preserves the historical and
+final measurements, machine details, reproduction commands, and measurement
+limitations. Six-decimal accounting precision still applies. Outstanding-order
+risk reservations remain deferred. Leak verification remains pending under the
+documented LeakSanitizer `ptrace` limitation.
+
+All mandatory root README Stage 10 completion criteria are satisfied. The
+end-to-end tests passed, the gap and recovery tests verified Stale risk
+rejection and resumed trading, and the Release baseline was measured.
+Final manual approval was recorded on 2026-12-02. Stage 10 is verified and
+complete, and Milestone A is complete.

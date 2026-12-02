@@ -4,6 +4,7 @@ add_library(hft_pipeline
     src/order_manager.cpp
     src/execution_gateway.cpp
     src/position_tracker.cpp
+    src/event_loop.cpp
 )
 target_include_directories(hft_pipeline PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(hft_pipeline PUBLIC hft_market_data PRIVATE hft_warnings)
@@ -27,3 +28,6 @@ endforeach()
 
 target_sources(test_oms PRIVATE ${PROJECT_SOURCE_DIR}/market-data-feed-handler/tests/allocation_failure.cpp)
 target_include_directories(test_oms PRIVATE ${PROJECT_SOURCE_DIR}/market-data-feed-handler/tests)
+
+add_executable(trading_sim src/main.cpp)
+target_link_libraries(trading_sim PRIVATE hft_pipeline hft_warnings)

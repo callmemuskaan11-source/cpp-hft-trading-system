@@ -93,7 +93,7 @@ ReplayReader::ReplayReader(const std::filesystem::path& path)
     }
 }
 
-std::optional<MarketEvent> ReplayReader::next() {
+std::optional<std::string_view> ReplayReader::next_message() {
     if (!std::getline(input_, line_)) {
         if (input_.eof() && !input_.bad()) {
             return std::nullopt;
@@ -102,9 +102,20 @@ std::optional<MarketEvent> ReplayReader::next() {
     }
 
     ++line_number_;
+    if (!input_.eof()) {
+        line_ += '\n';
+    }
+    return line_;
+}
+
+std::optional<MarketEvent> ReplayReader::next() {
+    const auto message = next_message();
+    if (!message) {
+        return std::nullopt;
+    }
     MarketEvent event{};
-    const auto* error = input_.eof() ? "unexpected EOF before record terminator" :
-                                      parse_record(line_, event);
+    const auto* error = !message->ends_with('\n') ? "unexpected EOF before record terminator" :
+                       parse_record(message->substr(0, message->size() - 1), event);
     if (error != nullptr) {
         throw std::runtime_error(path_.string() + ':' + std::to_string(line_number_) + ": " + error);
     }

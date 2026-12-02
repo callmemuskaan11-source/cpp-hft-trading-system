@@ -21,6 +21,10 @@ public:
     // Returns nullopt at clean EOF. Throws std::runtime_error on I/O or parse failure.
     std::optional<MarketEvent> next();
 
+    // Read the original bytes of one message, including its LF when present.
+    // The returned view lasts until the next read. Invalid records remain raw.
+    std::optional<std::string_view> next_message();
+
 private:
     std::filesystem::path path_;
     std::ifstream input_;
