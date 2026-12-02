@@ -16,9 +16,13 @@ elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(hft_warnings INTERFACE -Wall -Wextra -Wpedantic -Wconversion)
 endif()
 
+find_package(Threads REQUIRED)
+
 enable_testing()
 add_subdirectory(common)
 add_subdirectory(market-data-feed-handler)
 add_subdirectory(low-latency-tick-to-trade)
 
 add_subdirectory(integration-tests)
+
+add_subdirectory(exercises/concurrency)

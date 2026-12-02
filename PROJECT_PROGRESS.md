@@ -2,13 +2,13 @@
 
 Last updated December 2, 2026.
 
-- Current stage — Stage 10 — Single-threaded Pipeline Integration
-- Last verified stage — Stage 10 — Single-threaded Pipeline Integration
+- Current stage — Stage 11 — Multithreading and SPSC Ring Buffers
+- Last technically verified stage — Stage 11 — Multithreading and SPSC Ring Buffers
 - Verification date — 2026-12-02
 - Project 1 — Market Data Feed Handler & Limit Order Book — Functionally complete
-- Next task — Stage 11A - Multithreading fundamentals, Step A (EXPLAIN), following the authoritative root README. Cover standalone exercises with `std::jthread`, mutexes, condition variables, and a producer-consumer queue. Explain data races, thread ownership, and synchronization, including how to demonstrate and fix a data race with ThreadSanitizer.
+- Next task — Stage 12 - Optimization and benchmarking (Milestone B), following the authoritative root README. Scope includes CPU pinning, preallocated memory pools, cache-friendly structures such as flat tick-indexed price levels, removing hot-path allocations, per-stage and end-to-end p50/p99/p99.9 latency, and single- versus three-threaded comparison. Profile first, change one thing at a time, report machine, compiler flags, and method, and document results that can be reproduced from a script.
 - Milestone A — Complete.
-- Stage 11, Stage 12, and Milestone B are pending.
+- Stage 12 and Milestone B are pending.
 
 ## Stage 1 — Market message model
 
@@ -267,3 +267,66 @@ end-to-end tests passed, the gap and recovery tests verified Stale risk
 rejection and resumed trading, and the Release baseline was measured.
 Final manual approval was recorded on 2026-12-02. Stage 10 is verified and
 complete, and Milestone A is complete.
+
+## Stage 11 — Multithreading and SPSC Ring Buffers
+
+Stage 10 commit `ed5a16d` was present on local and GitHub `main` with a
+clean working tree. Milestone A was complete and all 14 Stage 10 baseline
+Release tests passed before implementation.
+
+Stage 11A added standalone C++20 exercises for thread lifetime,
+mutex-protected shared state, condition-variable waits, and producer-consumer
+communication. The intentional unsafe exercise produced a real ThreadSanitizer
+data race diagnostic and exited 66. The safe exercises completed with no
+diagnostics. Stage 11A implementation and technical verification are complete.
+The personal explanation and understanding check is deferred to the study phase.
+
+Stage 11B connected three workers with bounded mutex queues. The market
+worker owns the feed and book, strategy and risk use copied book levels
+and authoritative feedback, and execution owns the OMS and accounting.
+Each feedback message completes before the next risk evaluation. The
+mutex backend passed its Debug, Release, ASan/UBSan, and ThreadSanitizer
+gates before implementation of Stage 11C. Stage 11B is verified and complete.
+
+Stage 11C added a fixed-capacity, preallocated SPSC ring with acquire/release
+publication and separate 64-byte-aligned cursors. The pipeline retains both
+backends and uses blocking close-aware channel coordination. The Stage 10
+mode remains the measurement default. Stage 11C is verified and complete.
+
+[Concurrency design](docs/stage11-concurrency.md) documents ownership,
+memory ordering, backpressure, shutdown, and remaining limitations.
+[Stage 11 verification](docs/stage11-verification.md) records the commands,
+baseline and full-trace comparisons, and sanitizer evidence.
+
+Final Debug, Release, and ASan/UBSan suites passed 24/24 with exit 0 and
+zero compiler warnings. All 14 Stage 1–10 regression targets passed. The
+24 safe CTest commands completed without ThreadSanitizer diagnostics,
+including full 100,000-event replay comparisons and 2,000,000 successful
+SPSC stress transfers. The audit counted successful workloads separately
+from intermittent initialization failures. GDB captured one silent SIGSEGV
+before `main` in ThreadSanitizer allocator initialization. Earlier untraced
+crashes remain individually unclassified.
+ASan/UBSan ran with leak detection disabled under the documented
+LeakSanitizer `ptrace` limitation.
+
+Both threaded backends matched the Stage 10 full traces and final books
+at capacities 1, 2, and 32 for seeds 7 and 42. The three-way CLI traces
+also matched the archived Stage 10 hashes. Normal SPSC tests transferred
+12,000,000 items with no loss, duplication, reordering, or corruption.
+All three deliberate Release changes failed at the intended check with
+executable exit 1 and CTest exit 8. Restorations matched byte-for-byte
+and by SHA-256. The restored Release suite passed 24/24 with exit 0.
+
+The final concurrency audit found no code defects requiring changes.
+The host's 64-bit atomic indices reported `is_lock_free() == true`.
+The SPSC channel uses mutexes and condition variables, so the complete
+trading pipeline is not lock-free. Stop-and-wait execution feedback limits
+concurrency. No threaded performance improvement has been established.
+The existing six-decimal accounting and single-instrument simulated
+top-of-book execution limitations still apply, including deferred
+outstanding-order risk reservations.
+
+Stages 11A, 11B, and 11C received final technical approval on 2026-12-02.
+All mandatory Stage 11 technical completion criteria are satisfied.
+Personal understanding checks remain deferred to the study phase.
+Milestone A remains complete. Stage 12 and Milestone B remain pending.

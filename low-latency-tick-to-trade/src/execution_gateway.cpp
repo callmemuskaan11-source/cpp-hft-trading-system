@@ -59,6 +59,12 @@ GatewayResult ExecutionGateway::cancel(OrderId id) noexcept {
 
 GatewayResult ExecutionGateway::try_execute(OrderId id, SequenceNumber observation,
                                             const market_data::LimitOrderBook& book) noexcept {
+    return try_execute(id, observation, book.best_bid_level(), book.best_ask_level());
+}
+
+GatewayResult ExecutionGateway::try_execute(OrderId id, SequenceNumber observation,
+                                            std::optional<market_data::BookLevel> bid,
+                                            std::optional<market_data::BookLevel> ask) noexcept {
     using enum GatewayStatus;
     const auto order = orders_.find(id);
     if (!order) {
@@ -72,8 +78,8 @@ GatewayResult ExecutionGateway::try_execute(OrderId id, SequenceNumber observati
     }
     if (!observation_ || observation > *observation_) {
         observation_ = observation;
-        bid_ = book.best_bid_level();
-        ask_ = book.best_ask_level();
+        bid_ = bid;
+        ask_ = ask;
         valid_book_ = valid_level(bid_) && valid_level(ask_) &&
                       (!bid_ || !ask_ || bid_->price < ask_->price);
     }

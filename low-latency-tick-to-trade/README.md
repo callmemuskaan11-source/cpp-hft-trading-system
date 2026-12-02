@@ -175,3 +175,27 @@ accounting retain their own validation and overflow behavior.
 Measurement mode treats any run with zero successful submissions as invalid.
 It reports zero samples, unavailable latency, and a reason, and exits with
 status 1 if any measured run is invalid.
+
+## Stage 11 threaded backends
+
+The simulator defaults to the Stage 10 single-threaded path. Select the
+three-worker pipeline with `--backend mutex` or `--backend spsc`.
+Both use the same trading logic. The threaded queue capacity defaults
+to 32, and `--queue-capacity` accepts positive values. Replay and trace
+options work on all three backends. Measurement requires the single-threaded
+backend and retains the Stage 10 boundary.
+
+```bash
+cmake -S . -B /tmp/hft-stage11-release -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/hft-stage11-release --parallel
+sim=/tmp/hft-stage11-release/low-latency-tick-to-trade/trading_sim
+"$sim" --backend single --seed 7 --events 100000 --trace /tmp/seed7-single.trace
+"$sim" --backend mutex --queue-capacity 1 --seed 7 --events 100000 --trace /tmp/seed7-mutex.trace
+"$sim" --backend spsc --queue-capacity 2 --seed 7 --events 100000 --trace /tmp/seed7-spsc.trace
+cmp /tmp/seed7-single.trace /tmp/seed7-mutex.trace
+cmp /tmp/seed7-single.trace /tmp/seed7-spsc.trace
+"$sim" --backend spsc --queue-capacity 32 --replay /path/to/events.csv
+```
+
+See [concurrency design](../docs/stage11-concurrency.md) and
+[verification](../docs/stage11-verification.md).

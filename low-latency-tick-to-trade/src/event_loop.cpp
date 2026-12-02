@@ -1,10 +1,7 @@
 #include "hft/pipeline/event_loop.hpp"
 
-#include "hft/common/stat_counter.hpp"
-
-#include <numeric>
+#include "pipeline_stages.hpp"
 #include <ostream>
-#include <stdexcept>
 
 namespace hft::pipeline {
 namespace {
@@ -38,21 +35,11 @@ std::uint64_t PipelineStats::rejections(RiskRejectReason reason) const noexcept 
 
 TradingPipeline::TradingPipeline(PipelineConfig config)
     : config_(config), strategy_(config.strategy), risk_(config.risk), orders_(config.max_order_id) {
-    if (config.order_quantity == 0 ||
-        (config.submission_decision != SubmissionDecision::Acknowledge &&
-         config.submission_decision != SubmissionDecision::Reject)) {
-        throw std::invalid_argument("Invalid pipeline order quantity or submission decision");
-    }
+    detail::validate_config(config);
 }
 
 RiskResult TradingPipeline::check_risk(ProposedOrder order) noexcept {
-    const auto result = risk_.evaluate(order, {orders_.accounting().position(), feed_.health()});
-    if (result.approved()) {
-        add_to_counter(stats_.risk_approved);
-    } else {
-        add_to_counter(stats_.risk_rejected[static_cast<std::size_t>(result.reason)]);
-    }
-    return result;
+    return detail::check(risk_, stats_, order, {orders_.accounting().position(), feed_.health()});
 }
 
 PipelineStats TradingPipeline::stats() const noexcept {
@@ -73,134 +60,19 @@ market_data::RecoveryStatus TradingPipeline::recover(const market_data::OrderBoo
 }
 
 PipelinePnl TradingPipeline::pnl() const noexcept {
-    const auto& accounting = orders_.accounting();
-    PipelinePnl result{accounting.position(), accounting.average_entry(), accounting.realized()};
-    if (feed_.health() == market_data::FeedHealth::Valid) {
-        const auto bid = feed_.book().best_bid();
-        const auto ask = feed_.book().best_ask();
-        if (bid && ask && *bid > 0 && *bid < *ask) {
-            result.mark = std::midpoint(*bid, *ask);
-            const auto marked = accounting.mark(*result.mark);
-            if (marked.status == AccountingStatus::Applied) {
-                result.unrealized = marked.unrealized;
-                result.total = marked.total;
-            }
-        }
-    }
-    return result;
-}
-
-void TradingPipeline::fail(PipelineEvent& event, PipelineFailure failure,
-                           const GatewayResult* result) noexcept {
-    if (event.failure == PipelineFailure::None) {
-        add_to_counter(stats_.internal_failures);
-    }
-    event.failure = failure;
-    if (result) {
-        event.gateway_failure = result->status;
-        event.report_failure = result->order_status;
-    }
-}
-
-void TradingPipeline::record(PipelineEvent& event, const GatewayResult& result,
-                             std::size_t index) noexcept {
-    const auto& report = *result.report;
-    const auto order = *orders_.find(report.order_id);
-    event.reports[index] = AppliedReport{report, order.state, order.filled, order.remaining,
-                                         order.average_execution};
-    switch (report.type) {
-        case ReportType::Acknowledge: add_to_counter(stats_.acknowledged); break;
-        case ReportType::Reject: add_to_counter(stats_.rejected); break;
-        case ReportType::Cancel: add_to_counter(stats_.cancelled); break;
-        case ReportType::Fill:
-            if (order.state == OrderState::Filled) {
-                add_to_counter(stats_.full_fills);
-            } else {
-                add_to_counter(stats_.partial_fills);
-            }
-            add_to_counter(stats_.executed_quantity, report.last_quantity);
-            break;
-    }
+    return detail::mark(orders_.accounting(), detail::observe(feed_));
 }
 
 PipelineEvent TradingPipeline::process(std::string_view message, bool measure_submission) {
-    const auto arrival = measure_submission ? Clock::now() : Clock::time_point{};
-    add_to_counter(stats_.received);
+    const auto arrival = measure_submission ? std::optional{Clock::now()} : std::nullopt;
     PipelineEvent event{feed_.process(message), feed_.last_applied()};
-    if (event.feed.status != market_data::FeedStatus::Applied) {
-        add_to_counter(stats_.suppressed);
-        if (event.feed.status == market_data::FeedStatus::AllocationFailure) {
-            fail(event, PipelineFailure::FeedAllocation);
-        }
-        return event;
+    const auto market = detail::observe(feed_);
+    if (detail::decide(event, market, strategy_, risk_, stats_, orders_.accounting().position(),
+                       config_.order_quantity, unresolved_.has_value())) {
+        detail::execute(event, market, orders_, gateway_, unresolved_, config_.submission_decision,
+                        arrival);
     }
-
-    add_to_counter(stats_.applied);
-    if (feed_.health() != market_data::FeedHealth::Valid || unresolved_) {
-        add_to_counter(stats_.suppressed);
-        return event;
-    }
-    const auto& book = feed_.book();
-    event.signal = strategy_.evaluate(book);
-    if (*event.signal == Signal::NoAction) {
-        add_to_counter(stats_.no_action);
-        return event;
-    }
-    const bool buy = *event.signal == Signal::Buy;
-    if (buy) {
-        add_to_counter(stats_.buys);
-    } else {
-        add_to_counter(stats_.sells);
-    }
-    const auto price = buy ? book.best_ask() : book.best_bid();
-    event.proposal = ProposedOrder{buy ? Side::Buy : Side::Sell, config_.order_quantity,
-                                   price.value_or(kInvalidPrice)};
-    event.risk = check_risk(*event.proposal);
-    if (!event.risk->approved()) {
-        return event;
-    }
-
-    const auto submission = orders_.submit(*event.proposal);
-    if (measure_submission && submission.status == OrderStatus::Applied) {
-        event.submission_latency = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - arrival);
-    }
-    event.submission = submission;
-    if (submission.status != OrderStatus::Applied) {
-        fail(event, PipelineFailure::Submit);
-        return event;
-    }
-    add_to_counter(stats_.submitted);
-    unresolved_ = submission.id;
-
-    const auto response = gateway_.respond(submission.id, config_.submission_decision);
-    if (response.status != GatewayStatus::ReportApplied) {
-        fail(event, PipelineFailure::Acknowledge, &response);
-        return event;
-    }
-    record(event, response, 0);
-    if (response.report->type == ReportType::Reject) {
-        unresolved_.reset();
-        return event;
-    }
-
-    const auto executed = gateway_.try_execute(submission.id, event.sequence, book);
-    if (executed.status == GatewayStatus::ReportApplied) {
-        record(event, executed, 1);
-        if (event.reports[1]->state == OrderState::Filled) {
-            unresolved_.reset();
-            return event;
-        }
-    } else if (executed.status != GatewayStatus::NoFill) {
-        fail(event, PipelineFailure::Execute, &executed);
-    }
-
-    const auto cancelled = gateway_.cancel(submission.id);
-    if (cancelled.status != GatewayStatus::ReportApplied) {
-        fail(event, PipelineFailure::Cancel, &cancelled);
-        return event;
-    }
-    record(event, cancelled, 2);
-    unresolved_.reset();
+    detail::record_execution(event, stats_);
     return event;
 }
 
@@ -244,7 +116,13 @@ void write_event_trace(std::ostream& out, const PipelineEvent& event, const Pipe
 }
 
 void write_pipeline_summary(std::ostream& out, const TradingPipeline& pipeline) {
-    const auto s = pipeline.stats();
+    write_pipeline_summary(out, pipeline.stats(), pipeline.feed().health(),
+                           pipeline.unresolved_order(), pipeline.pnl());
+}
+
+void write_pipeline_summary(std::ostream& out, const PipelineStats& s,
+                            market_data::FeedHealth health, std::optional<OrderId> unresolved,
+                            const PipelinePnl& pnl) {
     out << "summary received=" << s.received << " applied=" << s.applied
         << " gaps=" << s.feed.gaps << " duplicates=" << s.feed.duplicates
         << " malformed=" << s.feed.malformed_messages << " out_of_order=" << s.feed.out_of_order
@@ -260,9 +138,9 @@ void write_pipeline_summary(std::ostream& out, const TradingPipeline& pipeline) 
         << " executed_quantity=" << s.executed_quantity << " recovery_attempts=" << s.recovery_attempts
         << " recoveries=" << s.recoveries << " recovery_failures=" << s.recovery_failures
         << " internal_failures=" << s.internal_failures
-        << " health=" << static_cast<int>(pipeline.feed().health()) << " unresolved=";
-    write_optional(out, pipeline.unresolved_order());
-    write_pnl(out, pipeline.pnl());
+        << " health=" << static_cast<int>(health) << " unresolved=";
+    write_optional(out, unresolved);
+    write_pnl(out, pnl);
     out << '\n';
 }
 

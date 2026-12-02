@@ -28,6 +28,9 @@ public:
     [[nodiscard]] GatewayResult cancel(OrderId id) noexcept;
     [[nodiscard]] GatewayResult try_execute(OrderId id, SequenceNumber observation,
                                             const market_data::LimitOrderBook& book) noexcept;
+    [[nodiscard]] GatewayResult try_execute(OrderId id, SequenceNumber observation,
+                                            std::optional<market_data::BookLevel> bid,
+                                            std::optional<market_data::BookLevel> ask) noexcept;
 
 private:
     [[nodiscard]] GatewayResult deliver(const ManagedOrder& order, ReportType type,

@@ -1,4 +1,4 @@
-#include "hft/pipeline/event_loop.hpp"
+#include "hft/pipeline/threaded_pipeline.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -32,11 +32,14 @@ struct Options {
     std::optional<std::filesystem::path> replay;
     std::optional<std::filesystem::path> trace;
     bool measure{};
+    std::optional<QueueBackend> backend;
+    std::optional<std::size_t> queue_capacity;
 };
 
 void usage(std::ostream& output) {
     output << "Usage: trading_sim [--seed N] [--events N] [--order-quantity N]\n"
-              "                   [--replay PATH] [--trace PATH | --measure]\n";
+              "                   [--replay PATH] [--trace PATH | --measure]\n"
+              "                   [--backend single|mutex|spsc] [--queue-capacity N]\n";
 }
 
 template <typename Integer>
@@ -70,6 +73,18 @@ Options options(int argc, char** argv) {
             result.config.order_quantity = number<Quantity>(value);
         } else if (flag == "--replay") {
             result.replay = value;
+        } else if (flag == "--backend") {
+            if (value == "single") {
+                result.backend.reset();
+            } else if (value == "mutex") {
+                result.backend = QueueBackend::Mutex;
+            } else if (value == "spsc") {
+                result.backend = QueueBackend::Spsc;
+            } else {
+                throw std::invalid_argument("Unknown pipeline backend: " + std::string(value));
+            }
+        } else if (flag == "--queue-capacity") {
+            result.queue_capacity = number<std::size_t>(value);
         } else if (flag == "--trace") {
             result.trace = value;
         } else {
@@ -78,6 +93,12 @@ Options options(int argc, char** argv) {
     }
     if (result.measure && result.trace) {
         throw std::invalid_argument("Trace output and measurement are separate modes");
+    }
+    if (result.measure && result.backend) {
+        throw std::invalid_argument("Baseline measurement requires the single-threaded backend");
+    }
+    if (result.queue_capacity && (!result.backend || *result.queue_capacity == 0)) {
+        throw std::invalid_argument("Queue capacity requires a threaded backend and must be positive");
     }
     return result;
 }
@@ -179,7 +200,7 @@ int measure(const std::vector<std::string>& messages, const Options& args) {
 }
 
 int run(const Options& args) {
-    const auto messages = load(args);
+    auto messages = load(args);
     if (args.measure) {
         return measure(messages, args);
     }
@@ -190,6 +211,25 @@ int run(const Options& args) {
             throw std::runtime_error("Cannot open trace file: " + args.trace->string());
         }
         trace.imbue(std::locale::classic());
+    }
+    if (args.backend) {
+        std::vector<PipelineInput> input;
+        input.reserve(messages.size());
+        for (auto& message : messages) {
+            input.emplace_back(std::move(message));
+        }
+        const auto result = run_threaded(input, {.pipeline = args.config,
+                                                .queue_capacity = args.queue_capacity.value_or(32),
+                                                .backend = *args.backend});
+        if (trace.is_open()) {
+            write_threaded_trace(trace, result);
+            trace.close();
+            if (!trace) {
+                throw std::runtime_error("Cannot finish writing trace: " + args.trace->string());
+            }
+        }
+        write_pipeline_summary(std::cout, result.stats, result.health, result.unresolved, result.pnl);
+        return result.stats.internal_failures == 0 ? 0 : 1;
     }
     TradingPipeline pipeline(args.config);
     for (const auto& message : messages) {

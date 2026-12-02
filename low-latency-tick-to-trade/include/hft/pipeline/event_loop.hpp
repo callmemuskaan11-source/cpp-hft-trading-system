@@ -88,10 +88,6 @@ public:
     [[nodiscard]] PipelinePnl pnl() const noexcept;
 
 private:
-    void record(PipelineEvent& event, const GatewayResult& result, std::size_t index) noexcept;
-    void fail(PipelineEvent& event, PipelineFailure failure,
-              const GatewayResult* result = nullptr) noexcept;
-
     PipelineConfig config_;
     market_data::FeedHandler feed_;
     StrategyEngine strategy_;
@@ -105,5 +101,8 @@ private:
 // Stable correctness output. Submission timing is deliberately excluded.
 void write_event_trace(std::ostream& output, const PipelineEvent& event, const PipelinePnl& pnl);
 void write_pipeline_summary(std::ostream& output, const TradingPipeline& pipeline);
+void write_pipeline_summary(std::ostream& output, const PipelineStats& stats,
+                            market_data::FeedHealth health, std::optional<OrderId> unresolved,
+                            const PipelinePnl& pnl);
 
 } // namespace hft::pipeline
